@@ -3988,7 +3988,7 @@ function frame(now){
 // ---------- co-op hook: what net.js (friends co-op) may see and do in the game ----------
 if(window.NET) NET.init({get S(){return S;}, setS(n){S=n;}, P, ME, scene, camera, makeDigby, DIGBY_SKIN, VT, KF, sampleKF, STROKE, IMPACT, sfxDigAt, TL, town, fo, CUT, BCUT, INTRO,
   buildMeTool(){ buildMeTool(); }, get meTool(){ return meTool; }, toolAct:()=>toolAct, lastDigT:()=>lastDigT, crouchK:()=>crouchK,
-  scoop, floorH, floorDirty(){ floorDirty=true; }, layerBanner, win, placeTown, updateTownMarker, startBuildCut, syncTown, clearTown, museumSync, toast, showMsg,
+  scoop, floorH, floorDirty(){ floorDirty=true; }, layerBanner, win, placeTown, updateTownMarker, startBuildCut, syncTown, clearTown, museumSync, toast, showMsg, hideMsg,
   canCut:()=>playing&&!panelOpen&&!CUT.on&&!BCUT.on&&!INTRO.on,
   bgTick(){ const now=performance.now(); let dt=Math.min(3600,(now-last)/1000); last=now; if(S.won) return; while(dt>1){tick(S,1,rng);dt-=1;} tick(S,dt,rng); }, // host in a hidden window: the game keeps going for the guests
   startPlaying(){ audioInit(); playing=true; lock(); },

@@ -70,16 +70,24 @@ function hostStart(fixed){
     status(`Your room code is <b class="netCode">${code}</b><br>Tell your friends to press <i>Play with friends</i> and type it in. Up to ${MAXP-1} can join.`,true); renderHud(); });
   peer.on('connection',c=>{
     c.on('data',m=>hostData(c,m));
-    c.on('close',()=>dropGuest(c)); c.on('error',()=>dropGuest(c)); });
+    c.on('close',()=>{ dropAsk(c); dropGuest(c); }); c.on('error',()=>{ dropAsk(c); dropGuest(c); }); });
   peer.on('error',e=>{ if(e.type==='unavailable-id'&&!NET.on){ peer.destroy(); peer=null; return hostStart(); } status(errText(e)); if(!NET.on){ try{peer.destroy();}catch(x){} peer=null; } });
   peer.on('disconnected',()=>{ if(NET.on) try{ peer.reconnect(); }catch(e){} }); // lost the matchmaking server: players already in keep playing
 }
+// ---- Accept / Decline: nobody joins until the host clicks Accept ----
+const asks=[]; let asking=null, resumeAfter=false;
+function askNext(){ if(asking||!asks.length) return; asking=asks[0]; const {c,m}=asking, name=clean(m.name)||'A digger'; resumeAfter=resumeAfter||!!document.pointerLockElement;
+  const done=ok=>{ asks.shift(); asking=null; G.hideMsg(); if(c.open){ if(ok){ c.okd=true; hostData(c,m); } else { send(c,{t:'full',why:'The host said no this time.'}); setTimeout(()=>c.close(),500); } }
+    if(asks.length) askNext(); else if(resumeAfter){ resumeAfter=false; G.startPlaying(); } };
+  asking.done=done; G.showMsg(`${name} wants to join`,`${name} typed your room code and wants to play in your game. Only let in people you know.`,[['Accept',()=>done(true)],['Decline',()=>done(false),'ghost']]); }
+function dropAsk(c){ const i=asks.findIndex(a=>a.c===c); if(i<0) return; if(i===0&&asking){ asking=null; asks.shift(); G.hideMsg(); askNext(); } else asks.splice(i,1); }
 function freeSlot(){ for(let i=1;i<MAXP;i++) if(!Object.values(conns).some(g=>g.id===i)) return i; return -1; }
 function hostData(c,m){
   let g=conns[c.peer];
   if(m.t==='hello'){
     const slot=freeSlot(); if(slot<0||G.S.won){ send(c,{t:'full',why:G.S.won?'This game is already finished.':'This game is full (4 players).'}); setTimeout(()=>c.close(),500); return; }
     if((m.v|0)!==G.S.v){ send(c,{t:'full',why:'Your game is a different version from the host\'s. Both of you: reload the newest version.'}); setTimeout(()=>c.close(),500); return; }
+    if(!c.okd){ if(!asks.some(a=>a.c===c)){ asks.push({c,m}); send(c,{t:'wait'}); askNext(); } return; } // the host must Accept each player first (the designer 2026-12-15)
     g=conns[c.peer]={conn:c,id:slot,name:clean(m.name)||('Digger '+(slot+1)),color:COLORS[slot],bag:{kg:0,val:0},ack:0,pos:null,ok:true};
     NET.players[slot]={id:slot,name:g.name,color:g.color};
     send(c,{t:'welcome',id:slot,color:g.color,s:stripFor(g),fo:foPack(),roster:NET.players});
@@ -109,6 +117,7 @@ function guestJoin(code){
 }
 function guestData(m,code,fail){
   if(m.t==='full'){ clearTimeout(fail); status(m.why); leaveQuiet(); return; }
+  if(m.t==='wait'){ clearTimeout(fail); status('Waiting for the host to let you in…'); return; }
   if(m.t==='welcome'){ clearTimeout(fail); status('');
     NET.on=true; NET.guest=true; NET.id=m.id; NET.code=code; NET.name=myName(false); NET.players=m.roster;
     const S=Object.assign(newState(),m.s,{intro:1}); G.setS(S); foUnpack(m.fo); NET.bannered=S.layer; G.joinReset(); seen();
