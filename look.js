@@ -6,6 +6,18 @@
 const T=window.THREE; if(!T) return;
 const on=!/(^|[#&])(look|world)=old/.test(location.hash)&&!!window.LOOKTEX;
 const cache={}, mean={};
+// ground style (to match the Blender buildings and toon characters): #ground=paint (the default) (painted colour
+// patches, chunky blades, light stone paving), soft (the photos at half strength, softer blades, lighter paving), flat (paint, no blades)
+const GS0=on?((location.hash.match(/[#&]ground=(\w+)/)||[])[1]||'paint'):'', GS=GS0==='photo'?'':GS0, PAINT=GS==='paint'||GS==='flat'; // painted is the default since 2026-12-16; #ground=photo gives the photo ground
+// painted lawn: three greens in big soft patches, a light brush-stroke streak, and only a little of the code texture's grain
+const PAINT_GLSL=`float lkpH(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453);}
+float lkpN(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(lkpH(i),lkpH(i+vec2(1,0)),f.x),mix(lkpH(i+vec2(0,1)),lkpH(i+vec2(1,1)),f.x),f.y);}
+vec3 lkPaintGrass(vec2 xz,vec3 tx){float m=lkpN(xz*0.07)*0.6+lkpN(xz*0.19+3.7)*0.4, s=lkpN(vec2(xz.x*0.8+xz.y*0.35,xz.y*2.2-xz.x*0.4)+9.1);
+ vec3 c=mix(vec3(0.16,0.36,0.08),vec3(0.25,0.47,0.11),smoothstep(0.32,0.48,m)); c=mix(c,vec3(0.33,0.52,0.12),smoothstep(0.6,0.74,m));
+ c*=0.95+0.1*s; return c*mix(vec3(1.0),tx/vec3(0.36,0.6,0.21),0.18);}
+vec3 lkPaintDirt(vec2 xz){float m=lkpN(xz*0.6)*0.65+lkpN(xz*1.9+4.4)*0.35;
+ return mix(vec3(0.27,0.17,0.1),vec3(0.37,0.25,0.15),smoothstep(0.35,0.65,m))*(0.94+0.12*lkpN(xz*5.0));}
+`;
 // a texture from the packed pictures (decoded in the background; it shows once ready). Also measures the picture's average colour.
 function tex(k,srgb){ if(!on||!LOOKTEX[k]) return null; const key=k+(srgb?'s':''); if(cache[key]) return cache[key];
   const im=new Image(), t=new T.Texture(im); t.wrapS=t.wrapT=T.RepeatWrapping; t.anisotropy=8; if(srgb) t.colorSpace=T.SRGBColorSpace;
@@ -22,23 +34,26 @@ vec4 lkUT(sampler2D t,vec2 uv){float a=smoothstep(0.36,0.64,lkUN(uv*0.29+vec2(3.
  return mix(mix(texture2D(t,uv),texture2D(t,uv+vec2(0.43,0.29)),a),texture2D(t,uv+vec2(0.71,0.57)),b*0.85);}
 `;
 function detail(m,o){ if(!on||!m||m.userData.lkDetail) return m; m.userData.lkDetail=1;
+  if(PAINT&&o.paint) o=Object.assign({},o,o.paint==='grass'?{c:null,ck:0,k:(o.k==null?1:o.k)*.25}:{c:null,ck:0,k:(o.k==null?1:o.k)*.5});
+  if(GS==='soft'&&o.paint) o=Object.assign({},o,{ck:(o.ck==null?.6:o.ck)*.45,k:(o.k==null?1:o.k)*.5});
   const C=o.c?tex(o.c,true):null, N=o.n?tex(o.n):null, R=o.r?tex(o.r):null;
   const U={lkC:{value:C},lkN:{value:N},lkR:{value:R},lkS:{value:o.s||1},lkK:{value:o.k==null?1:o.k},lkCK:{value:o.ck==null?.6:o.ck},lkRK:{value:o.rk==null?.6:o.rk},lkM:{value:new T.Color(.5,.5,.5)}};
   if(C){ const set=()=>{ if(mean[o.c]) U.lkM.value.copy(mean[o.c]); }; (C.userData.wait=C.userData.wait||[]).push(set); set(); }
+  const PT=PAINT&&!!o.paint; // painted: no photo colour (ck 0 above), weaker photo bumps, colour from lkPaintGrass / lkPaintDirt
   const P=!!o.pave; if(P) Object.assign(U,PAVE_U,{lkRD:{value:tex('rock_r')}});
   const UT=!!o.untile; // break the texture's repeat: the map (and its bumps and glow) is read at three shifted spots and blended by a slow noise
   const prev=m.onBeforeCompile;
   m.onBeforeCompile=function(sh,r){ prev.call(this,sh,r); Object.assign(sh.uniforms,U);
-    if(P) sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 lkWP;').replace('#include <begin_vertex>','#include <begin_vertex>\nlkWP=(modelMatrix*vec4(transformed,1.0)).xyz;');
-    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform sampler2D lkC,lkN,lkR;uniform float lkS,lkK,lkCK,lkRK;uniform vec3 lkM;\n'+TBN+(P?PAVE_GLSL:''))
-      .replace('#include <map_fragment>','#include <map_fragment>\n'+(C?'{vec3 d=texture2D(lkC,vMapUv*lkS).rgb/max(lkM,vec3(0.02));diffuseColor.rgb*=mix(vec3(1.0),d,lkCK);}':'')+(P?PAVE_COLOR:''))
+    if(P||PT) sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 lkWP;').replace('#include <begin_vertex>','#include <begin_vertex>\nlkWP=(modelMatrix*vec4(transformed,1.0)).xyz;');
+    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\n'+(PAINT?'#define LK_PAINT\n':'')+(GS==='soft'?'#define LK_SOFT\n':'')+'uniform sampler2D lkC,lkN,lkR;uniform float lkS,lkK,lkCK,lkRK;uniform vec3 lkM;\n'+TBN+(PT||P&&PAINT?PAINT_GLSL:'')+(P?PAVE_GLSL:(PT?'varying vec3 lkWP;\n':'')))
+      .replace('#include <map_fragment>','#include <map_fragment>\n'+(C?'{vec3 d=texture2D(lkC,vMapUv*lkS).rgb/max(lkM,vec3(0.02));diffuseColor.rgb*=mix(vec3(1.0),d,lkCK);}':'')+(PT&&!P?(o.paint==='grass'?'diffuseColor.rgb=lkPaintGrass(lkWP.xz,diffuseColor.rgb);':'diffuseColor.rgb=mix(diffuseColor.rgb,lkPaintDirt(lkWP.xz)*'+(o.paintK||'1.0')+',0.85);'):'')+(P?PAVE_COLOR:''))
       .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\n'+(R?'roughnessFactor=clamp(roughnessFactor*mix(1.0,0.45+1.1*texture2D(lkR,vMapUv*lkS).g,lkRK),0.04,1.0);':'')+(P?'roughnessFactor=mix(roughnessFactor,lkPR,lkPv);':''))
       .replace('#include <common>','#include <common>\n'+(UT?UNTILE_GLSL:''))
       .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n'+(N?'{vec3 dn=texture2D(lkN,vMapUv*lkS).xyz*2.0-1.0;dn.xy*=lkK;normal=normalize(lkTBN(-vViewPosition,normal,vMapUv*lkS)*dn);}':'')+(P?PAVE_NORMAL:''));
     if(UT){ const CH=T.ShaderChunk, ut=(k,a)=>CH[k].split('texture2D( '+a+',').join('lkUT( '+a+',');
       sh.fragmentShader=sh.fragmentShader.replace('#include <map_fragment>',ut('map_fragment','map')).replace('#include <emissivemap_fragment>',ut('emissivemap_fragment','emissiveMap')).replace('#include <bumpmap_pars_fragment>',ut('bumpmap_pars_fragment','bumpMap')); }
   };
-  const pk=m.customProgramCacheKey; m.customProgramCacheKey=function(){ return pk.call(this)+'|lk'+(C?1:0)+(N?1:0)+(R?1:0)+(P?1:0)+(UT?1:0); };
+  const pk=m.customProgramCacheKey; m.customProgramCacheKey=function(){ return pk.call(this)+'|lk'+(C?1:0)+(N?1:0)+(R?1:0)+(P?1:0)+(UT?1:0)+(PT?'p'+o.paint:'')+GS; };
   return m; }
 
 // ---------- paving (new look): every road, the plaza and the paved rings drawn into the ground as ONE shape ----------
@@ -88,17 +103,33 @@ vec3 lkCob(vec2 p){vec2 n=floor(p),f=fract(p),mg=vec2(0),mr=vec2(0);float md=8.0
 const PAVE_COLOR=`float lkPv=0.0,lkHt=0.0,lkPR=1.0;
 {vec2 xz=lkWP.xz;
  // the lawn: soft lighter and darker patches (the same ones colour the grass blades in grass.js)
+ #ifdef LK_PAINT
+ diffuseColor.rgb=lkPaintGrass(xz,diffuseColor.rgb);
+ #else
  {float m=lkVN(xz*0.13)*0.65+lkVN(xz*0.41+3.7)*0.35; diffuseColor.rgb*=mix(vec3(0.82,0.86,0.8),vec3(1.1,1.08,0.92),m);}
+ #endif
  // trampled earth round the shaft mouth: the earth photo, darker and damper near the edge, fading into the lawn along a ragged line
  {float rr=length(xz), n=lkVN(xz*0.8)*0.7+lkVN(xz*2.6+5.1)*0.3, er=lkHR+1.45+0.9*(n-0.5);
   float dk=1.0-smoothstep(er-0.7,er+0.1,rr+0.3*(lkVN(xz*6.0)-0.5));
+  #ifdef LK_PAINT
+  vec3 dc=lkPaintDirt(xz)*mix(0.7,1.0,smoothstep(lkHR,lkHR+1.1,rr));
+  #else
   vec3 dc=texture2D(lkDT,xz*0.45).rgb*vec3(0.86,0.8,0.74)*mix(0.6,1.0,smoothstep(lkHR,lkHR+1.1,rr));
+  #ifdef LK_SOFT
+  dc=mix(dc,vec3(0.4,0.29,0.19),0.45);
+  #endif
+  #endif
   diffuseColor.rgb=mix(diffuseColor.rgb,dc,dk*step(0.5,lkPOn+1.0));}
  vec4 pv=texture2D(lkPave,xz/lkPW+0.5); float d=pv.r*4.0-2.0; d=lkPOn>0.5?d:2.0;
  float fw=max(fwidth(d),0.004); lkPv=1.0-smoothstep(-fw,fw,d);
  float kw=0.24, along=atan(pv.b-0.5,pv.g-0.5)/6.2832; float fa=fract(along), jd=min(fa,1.0-fa)*${KERB_L.toFixed(2)};
  // cobbles, 28 cm stones
- vec2 cp=xz/0.3; float cfw=fwidth(cp.x)+fwidth(cp.y), far=smoothstep(0.25,0.6,cfw), kf=fwidth(d)+0.004;
+ #ifdef LK_PAINT
+ vec2 cp=xz/0.42;
+ #else
+ vec2 cp=xz/0.3;
+ #endif
+ float cfw=fwidth(cp.x)+fwidth(cp.y), far=smoothstep(0.25,0.6,cfw), kf=fwidth(d)+0.004;
  if(d<0.1){ vec3 cb=lkCob(cp); // only on (and just round) the paving: the stone pattern costs time
  // a stone: its edge rounded off (border distance) and its top domed from its middle (distance to its centre), so no ridges
  // u: 0 at the stone's middle, 1 at its border; cutting it off at .93 rounds the corners (they lie further out) and leaves a thin joint
@@ -107,14 +138,38 @@ const PAVE_COLOR=`float lkPv=0.0,lkHt=0.0,lkPR=1.0;
  float rd=texture2D(lkRD,xz*0.9).g, rd2=texture2D(lkRD,xz*0.23+0.37).g;
  vec3 sc=mix(vec3(0.065,0.064,0.06),vec3(0.18,0.175,0.165),cb.y)*mix(vec3(1.0),vec3(1.07,1.0,0.88),cb.z*0.7);
  sc*=(0.6+0.55*rd)*(0.7+0.3*dome);
+ #ifdef LK_PAINT
+ sc=mix(vec3(0.36,0.34,0.31),vec3(0.5,0.47,0.42),cb.y)*mix(vec3(1.0),vec3(1.06,1.0,0.9),cb.z)*(0.9+0.12*rd)*(0.78+0.22*dome);
+ #endif
+ #ifdef LK_SOFT
+ sc*=1.7;
+ #endif
  float moss=smoothstep(0.62,0.85,lkVN(xz*2.3))*0.7;
  vec3 gc=mix(vec3(0.04,0.038,0.034),vec3(0.035,0.055,0.014),moss)*(0.8+0.4*rd2);
- vec3 cob=mix(gc,sc,st); cob=mix(cob,vec3(0.1,0.098,0.09)*(0.7+0.5*rd2),far);
+ #ifdef LK_PAINT
+ gc=vec3(0.2,0.185,0.165); moss=0.0;
+ #endif
+ #ifdef LK_SOFT
+ gc*=1.8;
+ #endif
+ vec3 cob=mix(gc,sc,st);
+ #ifdef LK_PAINT
+ cob=mix(cob,vec3(0.38,0.355,0.32),far);
+ #elif defined(LK_SOFT)
+ cob=mix(cob,vec3(0.17,0.165,0.155)*(0.8+0.3*rd2),far);
+ #else
+ cob=mix(cob,vec3(0.1,0.098,0.09)*(0.7+0.5*rd2),far);
+ #endif
  float cobH=st*dome*0.04*(1.0-far);
  // kerb: long granite stones round the edge, a dark joint every ${KERB_L} m and a hairline where they meet the cobbles
  float kb=min(min(-d,d+kw),jd), kst=smoothstep(0.004,0.004+kf*1.5,kb), bev=smoothstep(0.0,0.025,kb);
  float kid=lkVN(xz*0.9);
  vec3 kc=vec3(0.28,0.275,0.26)*(0.82+0.3*kid)*(0.7+0.45*texture2D(lkRD,xz*1.7+0.5).g)*(0.85+0.15*bev);
+ #ifdef LK_PAINT
+ kc=vec3(0.56,0.53,0.48)*(0.92+0.1*kid)*(0.85+0.15*bev);
+ #elif defined(LK_SOFT)
+ kc*=1.35;
+ #endif
  kc=mix(vec3(0.05,0.048,0.04),kc,kst);
  float inK=smoothstep(-kw-kf,-kw+kf,d);
  vec3 pc=mix(cob,kc,inK); lkHt=mix(cobH,0.03*bev,inK); lkPR=mix(mix(0.97,0.72,st),0.8,inK);
@@ -172,5 +227,5 @@ if(lkOn>0.5){vec3 n=normalize(lkNo);float k=0.8;
 };
 // colour change for a Blender part in the new look, by its material name (moss on rocks glowed neon green under the sky light)
 function tint(name){ return /^moss/.test(name||'')?[.5,.55,.42]:null; }
-window.LOOK={on,tex,detail,surfKind,tint,triplanar,paveSet,pave:PAVE_U};
+window.LOOK={on,gs:GS,paint:PAINT,PAINT_GLSL,tex,detail,surfKind,tint,triplanar,paveSet,pave:PAVE_U};
 })();

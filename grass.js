@@ -9,12 +9,12 @@ const T=window.THREE; if(!T) return;
 const MASK_W=128, MASK_PX=512; // the mask covers -64..64 m in x and z (25 cm a pixel)
 
 // one clump: three tapered blades leaning a little apart, with 4 segments each (y = 0..1 along the blade, scaled in the shader)
-function clumpGeo(seg){
+function clumpGeo(seg,W,TP){ W=W||.022; TP=TP==null?.92:TP;
   const pos=[], nor=[], k=[], idx=[]; let base=0;
   const B=[[0,0,0,1],[.05,.035,2.1,.8],[-.045,.04,4.2,.9]]; // x, z offset, turn, height factor
   for(const [ox,oz,turn,hk] of B){
-    const c=Math.cos(turn), s=Math.sin(turn), w=.022;
-    for(let i=0;i<=seg;i++){ const y=i/seg, ww=w*(1-y*.92);
+    const c=Math.cos(turn), s=Math.sin(turn), w=W;
+    for(let i=0;i<=seg;i++){ const y=i/seg, ww=w*(1-Math.pow(y,TP<.9?2.2:1)*TP);
       for(const side of [-1,1]){ const lx=side*ww; pos.push(ox+lx*c, y*hk, oz-lx*s); nor.push(s,0,c); k.push(y,hk); } }
     for(let i=0;i<seg;i++){ const a=base+i*2; idx.push(a,a+1,a+2, a+1,a+3,a+2); }
     base+=(seg+1)*2; }
@@ -32,7 +32,9 @@ function make(o){
   const maskT=new T.CanvasTexture(cv); maskT.minFilter=maskT.magFilter=T.LinearFilter; maskT.generateMipmaps=false; maskT.flipY=false; /* canvas row 0 is z=-64, the same way round as the shader reads it */
   const U={uTime:{value:0},uCam:{value:new T.Vector2()},uP:{value:new T.Vector3(0,-99,0)},uR:{value:o.radius||12},uSP:{value:o.spacing||.16},
     uN:{value:0},uH:{value:o.height||.3},uMask:{value:maskT},uMW:{value:MASK_W},uG:{value:o.grassTex},uUV:{value:o.uvScale||.2},uOn:{value:1},uPave:{value:null},uPW:{value:96},uPOn:{value:0},uHR:{value:0}};
-  const geo=clumpGeo(3);
+  // style (look.js ground=): paint/flat = wide, round-tipped toon blades in the painted lawn's colours; soft = the usual blades, gentler shading
+  const ST=o.style||'', PT=(ST==='paint'||ST==='flat')&&window.LOOK&&LOOK.PAINT_GLSL;
+  const geo=PT?clumpGeo(3,.034,.75):clumpGeo(3); if(PT) U.uSP.value*=1.3;
   const m=new T.MeshStandardMaterial({roughness:.82,metalness:0,side:T.DoubleSide});
   m.userData.noEnvScale=true;
   m.onBeforeCompile=function(sh){
@@ -44,7 +46,7 @@ varying vec3 vGC; varying float vGY;
 float gh(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float gH1(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453);}
 float gVN(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(gH1(i),gH1(i+vec2(1,0)),f.x),mix(gH1(i+vec2(0,1)),gH1(i+vec2(1,1)),f.x),f.y);}
-vec3 gPos; vec3 gNor;`)
+vec3 gPos; vec3 gNor;`+(PT?LOOK.PAINT_GLSL:'')+(ST==='soft'?'#define G_SOFT\n':''))
     .replace('#include <beginnormal_vertex>',`
   float id=float(gl_InstanceID), gx=mod(id,uN), gz=floor(id/uN);
   vec2 cell=(vec2(gx,gz)-floor(uN*0.5))*uSP+floor(uCam/uSP)*uSP;
@@ -57,7 +59,7 @@ vec3 gPos; vec3 gNor;`)
   if(uHR>0.0){ float rr=length(wp), n=gVN(wp*0.8)*0.7+gVN(wp*2.6+5.1)*0.3, er=uHR+1.45+0.9*(n-0.5); hgt*=smoothstep(er-0.25,er+0.35,rr+0.3*(gVN(wp*6.0)-0.5)); } // thin out into the trampled earth round the shaft (same edge as look.js)
   float isF=step(gk.y,-0.5), r5=gh(cell+3.3), fl=isF*step(r5,0.06);
   float ang=r4*6.2832, ca=cos(ang), sa=sin(ang);
-  vec3 lp=vec3(position.x*ca-position.z*sa, position.y, position.x*sa+position.z*ca); lp.xz*=mix(1.0,fl*(0.8+0.5*r1),isF);
+  vec3 lp=vec3(position.x*ca-position.z*sa, position.y, position.x*sa+position.z*ca); lp.xz*=mix(1.0,fl*(0.8+0.5*r1)*smoothstep(0.03,0.08,hgt),isF); // a flower shrinks away with its blade (no flat flowers left lying over the hole, the earth or the paving)
   float y=gk.x;
   // wind: slow gusts rolling across the field plus a quick flutter; the tips move most
   float gust=sin(dot(wp,vec2(0.11,0.07))*3.0-uTime*1.6)*0.5+0.5;
@@ -72,14 +74,21 @@ vec3 gPos; vec3 gNor;`)
   // colour: the ground texture's colour here (a blurred look-up), a little darker at the root and a touch lighter at the tip, so the field blends into the ground
   vec3 gc=textureLod(uG,vec2(wp.x,-wp.y)*uUV,4.0).rgb*mk.rgb;
   if(uHR>0.0){ float lm=gVN(wp*0.13)*0.65+gVN(wp*0.41+3.7)*0.35; gc*=mix(vec3(0.82,0.86,0.8),vec3(1.1,1.08,0.92),lm); } // the new look's lawn patches (look.js), so blades match the ground
-  vGC=gc*mix(0.72,1.06,y)*vec3(1.0+0.05*y*r1,1.0+0.02*y,1.0-0.08*y)*(0.92+0.16*r3); vGY=y;
+  `+(PT?`gc=lkPaintGrass(wp,textureLod(uG,vec2(wp.x,-wp.y)*uUV,4.0).rgb)*mk.rgb; vGC=gc*mix(0.7,0.94,y)*vec3(1.0+0.06*y,1.0+0.03*y,1.0-0.12*y)*(0.95+0.1*r3);`:`
+  #ifdef G_SOFT
+  vGC=gc*mix(0.85,1.04,y)*(0.95+0.1*r3);
+  #else
+  vGC=gc*mix(0.72,1.06,y)*vec3(1.0+0.05*y*r1,1.0+0.02*y,1.0-0.08*y)*(0.92+0.16*r3);
+  #endif
+  `)+`vGY=y;
   if(isF>0.5){ bool ctr=length(position.xz)<0.001; vGC=r5<0.045?(ctr?vec3(0.85,0.55,0.05):vec3(0.8,0.8,0.74)):vec3(0.85,0.62,0.04); }
   vec3 objectNormal=gNor;`)
     .replace('#include <begin_vertex>','vec3 transformed=gPos;');
     sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vGC; varying float vGY;')
-      .replace('vec4 diffuseColor = vec4( diffuse, opacity );','vec4 diffuseColor = vec4( vGC, opacity );');
+      .replace('vec4 diffuseColor = vec4( diffuse, opacity );','vec4 diffuseColor = vec4( vGC, opacity );')
+    if(ST) sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nnormal=normalize(vNormal);'); // both sides of a blade lit alike (no dark backs)
   };
-  m.customProgramCacheKey=function(){ return T.Material.prototype.customProgramCacheKey.call(this)+'|grass'; };
+  m.customProgramCacheKey=function(){ return T.Material.prototype.customProgramCacheKey.call(this)+'|grass'+ST; };
   const mesh=new T.Mesh(geo,m); mesh.frustumCulled=false; mesh.receiveShadow=true; mesh.castShadow=false; mesh.name='grassBlades'; mesh.userData.live=true;
   mesh.userData.noAO=true; // the blades are placed in the shader: other passes (corner shading) can't draw them
   function setPave(p){ U.uPave.value=p.lkPave.value; U.uPW.value=p.lkPW.value; U.uPOn.value=p.lkPOn.value; U.uHR.value=p.lkHR.value; }

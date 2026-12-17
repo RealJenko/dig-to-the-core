@@ -37,6 +37,7 @@ const mulc=(a,k)=>[a[0]*k,a[1]*k,a[2]*k];
 // opts.async: hand back the texture at once (one flat colour) and paint it a few rows at a time in the background, so loading never stalls;
 // a number there is its place in the queue (lower first, true = 10)
 const JOBS=[]; let jobT=null;
+function flushJobs(){ while(JOBS.length){ if(JOBS[0].step()) JOBS.shift(); } } /* for screenshots: finish every texture still being painted at once */
 function runJobs(){ jobT=null; const t0=performance.now(); while(JOBS.length&&performance.now()-t0<14){ const j=JOBS[0]; if(j.step()) JOBS.shift(); } if(JOBS.length) jobT=setTimeout(runJobs,4); }
 function makeTex(N,fill,opts){ opts=opts||{};
   const mk=()=>{const c=document.createElement('canvas');c.width=c.height=N;return c;};
@@ -83,6 +84,7 @@ function dirtTex(N,async){ const D1=rgb('#6a4d32'), D2=rgb('#4e3722'), D3=rgb('#
 
 // ---------- the ten rock layers ----------
 // each layer has its own look; c1/c2 are the layer colours from core.js so the HUD colours still match
+const LN=!/[#&]layers=old/.test(location.hash); /* layer look batch 1 (default since 2026-12-17; #layers=old for the old look) */
 function layerTex(i,L,N,async){
   const C1=rgb(L.c1), C2=rgb(L.c2), o2=(a)=>a;
   const F=[
@@ -144,7 +146,38 @@ function layerTex(i,L,N,async){
     if(e<.03){ c=mixc(c,[1,.97,.85],.25*(1-e/.03)); h=.95-4*e; } worley(u,v,40,192,.9); if(W.id<.05&&W.d1<.1){ c=[1,1,.95]; }
     o.c=mulc(c,.92); o.h=h; o.e=mulc(c,e<.03?.55:.22+.12*sh); },
   ];
-  return makeTex(N,F[i],{glow:i>=6,grain:i>=8?.02:.04,async}); }
+  // layer look batch 1 (2026-12-17, default; #layers=old to compare; LN): new recipes for the four plainest layers
+  if(LN) Object.assign(F,{
+  // 1 Clay: wavy beds of orange and brick-red clay with blue-grey bands, wet streaks running down, pale grit lumps and patches of drying cracks
+  1:(u,v,o)=>{ const w=fbm(u,v,3,4,211)-.5, b=v*7+w*3.2+.6*(fbm(u,v,8,2,212)-.5)+.8*Math.sin(v*6.2832*2+w*4), f=b-Math.floor(b), bi=((Math.floor(b)%7)+7)%7, t0=hash(bi,3,213), t1=hash((bi+1)%7,3,213), tone=mix(t0,t1,sm(.75,1,f));
+    let c=mixc(rgb('#8f5232'),rgb('#c98858'),.25+.65*tone); c=mixc(c,rgb('#8a8080'),.3*sm(.2,.06,tone)); c=mixc(c,rgb('#d09060'),.35*sm(.6,.95,tone));
+    c=mixc(c,rgb('#7a4a30'),.25*sm(.45,.8,fbm(u,v,4,3,219))); const st=fbm(u,v,24,3,214); c=mulc(c,.92+.14*st);
+    const wt=sm(.66,.82,fbm(u+.3*w,v,7,3,215,3)); c=mulc(c,1-.15*wt); let h=.5+.12*st+.06*sm(.75,1,f)-.06*wt;
+    worley(u,v,22,216,.9); if(W.id<.06&&W.d1<.25){ const k=1-W.d1/.25; c=mixc(c,rgb('#dcb48c'),.6*k); h+=.2*k; }
+    worley(u,v,7,217,.9); const e=W.d2-W.d1, ck=sm(.6,.72,fbm(u,v,3,3,218))*(1-wt); if(ck>0&&e<.02){ const k=ck*(1-e/.02); c=mulc(c,1-.5*k); h-=.3*k; }
+    o.c=c; o.h=h; },
+  // 4 Granite: a coarse, clear speckle: pink feldspar, milky quartz and black mica crystals with dark grain edges, a few hairline joints
+  4:(u,v,o)=>{ worley(u,v,56,241,.95); const id=W.id, e=W.d2-W.d1, t=hash(id*1e5|0,3,1), dd=W.dx-W.dy; let c, h;
+    if(id<.1){ c=mulc(rgb('#3a3432'),.8+.4*t); h=.45; } else if(id<.4){ c=mulc(rgb('#cfc8c0'),.8+.2*t); h=.65; } else { c=mulc(mixc(rgb('#c99a8c'),rgb('#a87268'),t),.9+.2*hash(id*1e5|0,3,5)); h=.55; }
+    c=mixc(c,rgb('#a8888a'),.3); c=mulc(c,.86+.2*sm(0,.25,e)+.06*dd); worley(u,v,110,245,.95); c=mulc(c,.9+.18*W.id);
+    c=mixc(c,rgb('#9a8a86'),.15*sm(.5,.8,fbm(u,v,3,3,243)));
+    const j=Math.abs(fbm(u,v,2,4,242)-.5); if(j<.003){ c=mulc(c,.45); h=.1; }
+    o.c=c; o.h=h+.15*fbm(u,v,30,2,244); },
+  // 7 Lower mantle: a few big dark crust plates, wrinkled, split by glowing seams of changing width with charred edges, and the odd big pool of melt
+  7:(u,v,o)=>{ const qx=fbm(u,v,2,4,271)-.5, qy=fbm(u,v,2,4,272)-.5; worley(u+qx*.35,v+qy*.35,3,273,.95); const e=W.d2-W.d1, id=W.id, n=fbm(u,v,12,4,274), r=fbm(u,v,40,2,275);
+    let c=mulc(mixc(rgb('#3a1408'),rgb('#6e2a12'),.3+.5*id),.7+.5*n*(.8+.3*r)), h=.55+.25*n;
+    const wr=Math.abs(fbm(u,v,6,3,276,4)-.5); c=mulc(c,.85+.3*sm(0,.08,wr));
+    const sw=.025+.07*sm(.3,.8,fbm(u,v,3,3,277)), seam=sm(sw,0,e), pool=sm(.68,.8,fbm(u+qy*.3,v+qx*.3,2,4,278));
+    const g=Math.max(seam*(.65+.35*fbm(u,v,8,2,279)),pool)*(.8+.25*fbm(u,v,14,2,280)); c=mulc(c,1-.5*sm(sw*2.5,0,e)*(1-seam));
+    if(g>0){ const hot=mixc(rgb('#ff3a08'),rgb('#ffd070'),g*g*g); c=mixc(c,hot,g); h-=.5*g; o.e=mulc(hot,g); }
+    o.c=c; o.h=h; },
+  // 9 Inner core: white-hot solid iron: broad swirls of gold and deep orange, a fine glint of tiny crystal facets, and bright fissures glowing through
+  9:(u,v,o)=>{ const q=fbm(u,v,2,4,291)-.5, w=fbm(u,v,2,4,292)-.5, n=fbm(u+q*.5,v+w*.5,3,5,295), m=fbm(u+n*.2,v,6,3,296);
+    let c=mixc(rgb('#b85410'),rgb('#ffc850'),sm(.25,.75,n)); c=mixc(c,rgb('#fff0b8'),.5*sm(.62,.85,n)); c=mulc(c,.88+.2*m);
+    worley(u,v,70,293,.95); c=mulc(c,.9+.2*hash(W.id*1e5|0,4,1)); // tiny crystal facets catching the light
+    const fz=Math.abs(fbm(u+q*.3,v+w*.3,4,4,294)-.5), fis=sm(.014,0,fz)*sm(.4,.65,fbm(u,v,3,3,297)); c=mixc(c,rgb('#ffe49a'),.8*fis);
+    o.c=c; o.h=.5+.25*n-.3*fis; o.e=mulc(c,.22+.3*sm(.55,.85,n)+.6*fis); } });
+  return makeTex(N,F[i],{glow:i>=6||(LN&&i===9),grain:i>=8?.02:.04,async}); }
 
 // ---------- the ground's big patches (vertex colours so the grass tile never shows as a repeating pattern) ----------
 function groundTint(x,z,out){ const n=fbm(x/260+.5,z/260+.5,6,4,301), m=fbm(x/90+.5,z/90+.5,6,3,302);
@@ -178,6 +211,7 @@ function mountains(fogColor,hi){
       pos.push(Math.cos(th)*r,h,Math.sin(th)*r); } }
     for(let j=0;j<NR;j++) for(let i=0;i<NS;i++){ const a=j*(NS+1)+i, b=a+1, c=a+NS+1, d=c+1; idx.push(a,b,c,b,d,c); }
     const SM=!!WORLD.hills; // new look: smooth slopes, coloured per corner (the classic look keeps flat facets, like the trees)
+    if(SM&&PM) return paintBand(pos,idx,hMax,far);
     let g=new T.BufferGeometry(); g.setAttribute('position',new T.Float32BufferAttribute(pos,3)); g.setIndex(idx); if(!SM) g=g.toNonIndexed(); g.computeVertexNormals();
     const P=g.attributes.position, Nn=g.attributes.normal, C=new T.Float32BufferAttribute(new Float32Array(P.count*3),3); g.setAttribute('color',C);
     const GR=rgb('#5b9440'), FO=rgb('#2a5530'), RK=rgb('#8f8578'), RK2=rgb('#5a524b'), SN=rgb('#f6f8fc'), lin=a=>a.map(x=>Math.pow(x,2.2));
@@ -190,6 +224,21 @@ function mountains(fogColor,hi){
       defines:SM?{SMOOTH:''}:{},
       vertexShader:'varying vec3 vC,vP;varying float vH;uniform float far;void main(){vC=color;vP=position;float d=length(position.xz);vH=clamp(mix(.32,.58,far)-position.y/mix(260.,380.,far)+(d-170.)/1100.,mix(.08,.32,far),.8);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
       fragmentShader:'uniform vec3 haze;varying vec3 vC,vP;varying float vH;\n#ifdef SMOOTH\nfloat hn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);float a=fract(sin(dot(i,vec2(127.1,311.7)))*43758.5),b=fract(sin(dot(i+vec2(1,0),vec2(127.1,311.7)))*43758.5),c=fract(sin(dot(i+vec2(0,1),vec2(127.1,311.7)))*43758.5),d=fract(sin(dot(i+1.,vec2(127.1,311.7)))*43758.5);return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);}\nfloat gl(vec2 p){return hn(p)*.5+hn(p*2.3+3.1)*.3+hn(p*5.3+7.7)*.2;}\n#endif\nvoid main(){vec3 c=vC;\n#ifdef SMOOTH\n/* rock gullies running down the slopes and a fine grain, so smooth slopes still read as rock and the snow breaks up */ float g=gl(vec2(vP.x/5.,vP.y/26.))*.5+gl(vec2(vP.z/5.,vP.y/26.)+9.)*.5, d=hn(vP.xz/2.+vP.y/3.)*.5+hn(vP.zx/.9)*.5; c*=(.62+.7*g)*(.88+.24*d);\n#endif\ngl_FragColor=vec4(mix(c,haze,vH),1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}'}));
+    m.frustumCulled=false; return m; };
+  // painted mountains (default since 2026-12-16, the designer approved; #mtn=old gives the 2026-12-09 ones): base colour per corner, lit in the shader in soft toon
+  // steps with cool blue-violet shadows, crisp snow caps on the gentle tops, rock on the steep faces, and a sky-blue haze that fades each range
+  const PM=!/[#&]mtn=old/.test(location.hash);
+  const paintBand=(pos,idx,hMax,far)=>{ const g=new T.BufferGeometry(); g.setAttribute('position',new T.Float32BufferAttribute(pos,3)); g.setIndex(idx); g.computeVertexNormals();
+    const P=g.attributes.position, Nn=g.attributes.normal, C=new T.Float32BufferAttribute(new Float32Array(P.count*3),3); g.setAttribute('color',C);
+    const MD=rgb('#7fb85a'), FO=rgb('#4f9150'), FD=rgb('#3a7447'), RK=rgb('#ab9f98'), RK2=rgb('#7c7b86'), SN=rgb('#ffffff'), lin=a=>a.map(x=>Math.pow(Math.max(0,x),2.2));
+    for(let k=0;k<P.count;k++){ const x=P.getX(k), y=P.getY(k), z=P.getZ(k), ny=Nn.getY(k), a=Math.atan2(z,x)/6.2832+.5, n=fbm(a,y/200+.5,24,3,521), n2=fbm(a,y/90+.5,60,2,522), hy=y/hMax;
+      let c=mixc(MD,mixc(FO,FD,n2),sm(.04,.16,hy+n*.08)); // meadow at the foot, forest above
+      const rock=Math.max(far?sm(.38,.52,hy+n*.16):sm(.3,.42,hy+n*.16),sm(.62,.45,ny)*sm(far?.25:.12,far?.4:.25,hy)); c=mixc(c,mixc(RK,RK2,sm(.35,.65,n)),rock);
+      const snow=sm(.44,.48,hy+n*.18-(far?.04:0))*sm(.45,.6,ny); c=mixc(c,SN,snow); C.setXYZ(k,...lin(c.map(v=>v+(hash(k,7,531)-.5)*.04))); }
+    const m=new T.Mesh(g,new T.ShaderMaterial({vertexColors:true,fog:false,uniforms:{haze:{value:fogColor},far:{value:far?1:0},sun:{value:SUN}},
+      vertexShader:'varying vec3 vC,vP,vN;varying float vH;uniform float far;void main(){vC=color;vP=position;vN=normal;float d=length(position.xz);vH=clamp(mix(.03,.16,far)-position.y/1500.+(d-170.)/1300.,mix(.02,.14,far),.45);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+      fragmentShader:'uniform vec3 haze,sun;uniform float far;varying vec3 vC,vP,vN;varying float vH;\nfloat hn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);float a=fract(sin(dot(i,vec2(127.1,311.7)))*43758.5),b=fract(sin(dot(i+vec2(1,0),vec2(127.1,311.7)))*43758.5),c=fract(sin(dot(i+vec2(0,1),vec2(127.1,311.7)))*43758.5),d=fract(sin(dot(i+1.,vec2(127.1,311.7)))*43758.5);return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);}\n'
+        +'void main(){vec3 n=normalize(vN);float l=dot(n,sun)+(hn(vP.xz/7.+vP.y/9.)-.5)*.25;\n/* two soft steps of light: shadow, mid, sunlit, like a painted backdrop */ float t=smoothstep(-.02,.1,l)*.55+smoothstep(.42,.54,l)*.45;\nvec3 c=vC*mix(vec3(.46,.5,.64),vec3(1.1,1.07,1.0),t);\n/* soft paint blotches */ float g=hn(vP.xz/22.+vP.y/40.)*.6+hn(vP.zx/9.)*.4;c*=.93+.14*g;\nvec3 hz=mix(haze,vec3(.55,.68,.9),.35);gl_FragColor=vec4(mix(c,hz,vH),1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}'}));
     m.frustumCulled=false; return m; };
   const F=WORLD.hills?2:1; // the new look's smooth slopes need a finer mesh to keep sharp ridges
   grp.add(band(170,300,(hi?32:18)*F,(hi?420:220)*F,165,1,false));
@@ -360,6 +409,6 @@ function roadDist(x,z,i){ let best=1e9; const list=i==='plaza'?[{ring:[0,0,PLAZA
     for(let k=0;k<(cl?n:n-1);k++){ const a=pts[k], b=pts[(k+1)%n], dx=b[0]-a[0], dz=b[1]-a[1], l2=dx*dx+dz*dz||1, t=clamp(((x-a[0])*dx+(z-a[1])*dz)/l2,0,1), d=Math.hypot(x-a[0]-dx*t,z-a[1]-dz*t)-r.w/2; if(d<best) best=d; } }
   return best; }
 
-const WORLD={treeModel:null,aniso:4,grassTex,dirtTex,layerTex,groundTint,farField,farHeight,mountains,makeTree,TREE_M,forest,roadTex,cobbleTex,ROADS,PLAZA,PLAZA_STRIP,buildRoads,roadDist,fbm,noise:{vnoise,worley,hash}};
+const WORLD={flushJobs,treeModel:null,aniso:4,grassTex,dirtTex,layerTex,groundTint,farField,farHeight,mountains,makeTree,TREE_M,forest,roadTex,cobbleTex,ROADS,PLAZA,PLAZA_STRIP,buildRoads,roadDist,fbm,noise:{vnoise,worley,hash}};
 window.WORLD=WORLD;
 })();
